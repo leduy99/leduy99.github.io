@@ -523,14 +523,22 @@
         addEventListener('resize', resize, { passive: true });
 
         // Particle pool (lightweight)
-        const MAX = 160;
+        const MAX = 30;
         const parts = [];
         let hueBase = document.documentElement.classList.contains('dark') ? 200 : 210;
         let visible = !document.hidden;
+        let raf = null;
+
+        function ensureLoop() {
+          if (!raf && visible && parts.length) {
+            raf = requestAnimationFrame(loop);
+          }
+        }
 
         document.addEventListener('visibilitychange', () => {
           visible = !document.hidden;
-          if (visible) raf = requestAnimationFrame(loop);
+          if (visible) ensureLoop();
+          else if (raf) { cancelAnimationFrame(raf); raf = null; }
         });
 
         addEventListener('themechange', (e) => { hueBase = e.detail.dark ? 200 : 210; });
@@ -538,22 +546,25 @@
         function addParticle(x, y, vx, vy, hue, size=1.2, ttl=55) {
           parts.push({ x, y, vx, vy, life: 0, ttl, size, hue });
           if (parts.length > MAX) parts.splice(0, parts.length - MAX);
+          ensureLoop();
         }
 
         // Coalesced pointer events
         let last = null;
         let colorShift = 0;
         let lastMoveTS = 0;
+        let lastEmit = 0;
 
         function spawnTrailPoint(px, py) {
-          const a = Math.random() * Math.PI * 2;
-          const speed = 0.45 + Math.random() * 0.55;
+          if (!visible) return;
+          const drift = (Math.random() - 0.5) * 0.6;
           addParticle(
             px, py,
-            Math.cos(a) * speed, Math.sin(a) * speed,
+            drift,
+            0.6 + Math.random() * 0.4,
             hueBase + colorShift + (Math.random()*16 - 8),
-            1.0 + Math.random()*0.8,
-            42 + Math.random()*18
+            0.9 + Math.random()*0.4,
+            20 + Math.random()*10
           );
         }
 
@@ -568,40 +579,23 @@
             if (!last) { last = { x, y }; spawnTrailPoint(x, y); continue; }
             const dx = x - last.x, dy = y - last.y;
             const dist = Math.hypot(dx, dy);
-            const step = 7; // every ~7px (light)
-            const n = Math.max(1, Math.floor(dist / step));
-            for (let i = 1; i <= n; i++) {
-              const t = i / n;
-              spawnTrailPoint(last.x + dx * t, last.y + dy * t);
-            }
+            if (dist < 18 || now - lastEmit < 70) { last.x = x; last.y = y; continue; }
+            lastEmit = now;
+            const t = 0.4;
+            spawnTrailPoint(last.x + dx * t, last.y + dy * t);
             last.x = x; last.y = y;
           }
         }
         addEventListener('pointermove', handlePointerMove, { passive: true });
 
-        // Click/tap fireworks (lighter)
-        addEventListener('pointerdown', (e) => {
-          const x = e.clientX, y = e.clientY;
-          const count = 12;
-          const burstHue = hueBase + (Math.random()*80 - 40);
-          for (let i = 0; i < count; i++) {
-            const ang = (i / count) * Math.PI * 2;
-            const spd = 2.0 + Math.random() * 1.2;
-            addParticle(
-              x, y,
-              Math.cos(ang)*spd, Math.sin(ang)*spd,
-              burstHue + (Math.random()*24 - 12),
-              1.2 + Math.random()*1.2,
-              36 + Math.random()*18
-            );
-          }
-        }, { passive: true });
-
         // Draw
-        const SHADOW_BLUR = 8;
-        let raf;
+        const SHADOW_BLUR = 5;
         function loop() {
-          if (!visible) return;
+          if (!visible || !parts.length) {
+            ctx.clearRect(0, 0, w, h);
+            raf = null;
+            return;
+          }
           ctx.clearRect(0, 0, w, h);
           ctx.globalCompositeOperation = 'lighter';
           ctx.shadowBlur = SHADOW_BLUR;
@@ -612,7 +606,7 @@
             if (p.life > p.ttl) { parts.splice(i, 1); continue; }
 
             p.vx *= 0.986;
-            p.vy = p.vy * 0.986 + 0.018;
+            p.vy = p.vy * 0.99 + 0.022;
             p.x += p.vx; p.y += p.vy;
 
             const t = p.life / p.ttl;
@@ -630,7 +624,7 @@
           ctx.globalCompositeOperation = 'source-over';
           raf = requestAnimationFrame(loop);
         }
-        raf = requestAnimationFrame(loop);
+        ensureLoop();
       })();
     </script>
 
